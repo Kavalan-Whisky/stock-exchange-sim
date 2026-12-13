@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>交易所訂單簿模擬 Order Book Simulator</title>
+<style>
+:root{--bg:#0d1117;--panel:#161c26;--panel2:#1c2534;--ink:#e8edf5;--mut:#93a1b5;--acc:#f5c542;--up:#26c281;--dn:#e05252;--blue:#4da3ff;--line:#2a3648}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header,main,footer{max-width:1140px;margin:auto;padding:14px}
+h1{font-size:1.5rem;margin:.2em 0}h2{font-size:1.08rem;margin:.2em 0 .5em;color:var(--acc)}
+.sub{color:var(--mut);margin:0}.grid{display:grid;gap:12px}
+@media(min-width:900px){.grid{grid-template-columns:1.5fr 1fr}.wide{grid-column:1/-1}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0}
+canvas{width:100%;height:auto;background:#0a0e14;border-radius:10px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
+button.act{background:var(--acc);color:#231a00;border:0;border-radius:9px;padding:10px 15px;font-weight:800;cursor:pointer}
+button.buy{background:var(--up);color:#04150c;border:0;border-radius:9px;padding:10px 18px;font-weight:800;cursor:pointer}
+button.sell{background:var(--dn);color:#1c0505;border:0;border-radius:9px;padding:10px 18px;font-weight:800;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:9px 13px;cursor:pointer}
+select,input[type=number]{background:#0a0e14;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px;font-size:1rem;max-width:120px}
+table{width:100%;border-collapse:collapse;font-size:.9rem;font-variant-numeric:tabular-nums}
+td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mut);font-weight:600}
+td:first-child,th:first-child{text-align:left}
+.up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}
+.big{font-size:2rem;font-weight:900;line-height:1.15}
+.depthbar{height:10px;background:#0a0e14;border-radius:3px;overflow:hidden;min-width:50px}
+.depthbar i{display:block;height:100%}
+.tape{max-height:300px;overflow:auto}
+.news{background:var(--panel2);border-left:4px solid var(--acc);border-radius:8px;padding:8px 12px;margin:6px 0}
+footer{color:var(--mut);font-size:.85rem}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.kpi div{background:var(--panel2);border-radius:10px;padding:10px}.kpi b{display:block;font-size:1.15rem}
+</style>
+</head>
+<body>
+<header>
+<h1>📈 交易所訂單簿模擬</h1>
+<p class="sub">限價訂單簿撮合引擎（價格優先、時間優先 FIFO）：做市商、動量、雜訊、價值四類機器人即時交易，你也可以用虛擬資金下市價／限價單。</p>
+</header>
+<main class="grid">
+<section class="wide">
+<div class="row" style="justify-content:space-between">
+<div><div class="mut">KAVA 股（虛擬）最新成交價</div><div class="big" id="lastPrice">—</div><div id="priceChg" class="mut"></div></div>
+<div class="row">
+<button class="act" id="toggleBtn">▶ 開始自動交易</button>
+<button class="ghost" id="stepBtn">單步 ×10</button>
+<label>速度 <select id="speedSel"><option value="500">慢</option><option value="200" selected>中</option><option value="60">快</option></select></label>
+<button class="ghost" id="newsBtn">📰 隨機新聞衝擊</button>
+<button class="ghost" id="resetBtn">重置市場</button>
+</div></div>
+<div id="newsBox"></div>
+<div class="kpi" id="kpi"></div>
+</section>
+
+<section>
+<h2>K 線圖（每 12 步一根）</h2>
+<canvas id="candleCanvas" width="760" height="340"></canvas>
+<h2 style="margin-top:14px">市場深度圖</h2>
+<canvas id="depthCanvas" width="760" height="240"></canvas>
+</section>
+
+<section>
+<h2>訂單簿 Order Book</h2>
+<div id="bookBox"></div>
+<h2 style="margin-top:14px">成交明細 Trade Tape</h2>
+<div class="tape" id="tapeBox"></div>
+</section>
+
+<section>
+<h2>我要下單（虛擬帳戶）</h2>
+<div id="portfolio"></div>
+<div class="row">
+<label>類型 <select id="ordType"><option value="limit">限價 Limit</option><option value="market">市價 Market</option></select></label>
+<label>價格 <input type="number" id="ordPrice" step="0.1" min="0.1"></label>
+<label>股數 <input type="number" id="ordQty" value="10" min="1" step="1"></label>
+</div>
+<div class="row"><button class="buy" id="buyBtn">買進 Buy</button>
+<button class="sell" id="sellBtn">賣出 Sell</button></div>
+<div id="ordMsg" class="mut"></div>
+<h2 style="margin-top:14px">我的未成交委託</h2>
+<div id="myOrders"></div>
+</section>
+
+<section>
+<h2>機器人交易員</h2>
+<div id="botsBox"></div>
+<p class="mut">🏦 做市商：圍繞中間價雙邊掛單賺價差。🚀 動量：追漲殺跌。🎲 雜訊：隨機下單。🧭 價值：價格偏離基本價值時逆勢交易。新聞會改變基本價值。</p>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為教育用途的市場微結構模擬，所有價格、成交與帳戶均為虛擬模擬資料，機器人策略為簡化模型，不代表任何真實證券、交易所或市場行為；不構成投資、交易或財務建議。真實交易有虧損風險，請勿以此作為投資決策依據。</p>
+</footer>
+<script>
+'use strict';
+/* ---------- seeded RNG ---------- */
+function mulberry32(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;
+ var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+/* ---------- matching engine (price-time priority) ---------- */
+var _oid=1;
+function createBook(){return{bids:[],asks:[],trades:[],lastPrice:null,seq:0};}
+function sortBook(book){
+  book.bids.sort(function(a,b){return b.price-a.price||a.seq-b.seq;});
+  book.asks.sort(function(a,b){return a.price-b.price||a.seq-b.seq;});
+}
+function bestBid(book){return book.bids.length?book.bids[0].price:null;}
+function bestAsk(book){return book.asks.length?book.asks[0].price:null;}
+function midPrice(book){
+  var b=bestBid(book),a=bestAsk(book);
+  if(b!=null&&a!=null)return (b+a)/2;
+  if(b!=null)return b; if(a!=null)return a;
+  return book.lastPrice;
+}
+function placeOrder(book,input){
+  if(!input||(input.side!=='buy'&&input.side!=='sell'))throw new Error('side must be buy/sell');
+  var type=input.type||'limit';
+  if(type!=='limit'&&type!=='market')throw new Error('type must be limit/market');
+  var qty=Math.floor(input.qty);
+  if(!(qty>0))throw new Error('qty must be positive');
+  if(type==='limit'&&!(input.price>0))throw new Error('limit price must be positive');
+  var order={id:input.id!=null?input.id:_oid++,side:input.side,type:type,
+    price:type==='limit'?+input.price:null,qty:qty,remaining:qty,
+    owner:input.owner||'anon',seq:++book.seq,time:input.time||book.seq};
+  var trades=[];
+  var opp=order.side==='buy'?book.asks:book.bids;
+  while(order.remaining>0&&opp.length){
+    var maker=opp[0];
+    var crosses=type==='market'||(order.side==='buy'?order.price>=maker.price:order.price<=maker.price);
+    if(!crosses)break;
+    var fill=Math.min(order.remaining,maker.remaining);
+    var trade={price:maker.price,qty:fill, // maker price
+      buyer:order.side==='buy'?order.owner:maker.owner,
+      seller:order.side==='buy'?maker.owner:order.owner,
+      takerSide:order.side,makerId:maker.id,takerId:order.id,seq:++book.seq};
+    trades.push(trade);book.trades.push(trade);book.lastPrice=maker.price;
+    order.remaining-=fill;maker.remaining-=fill;
+    if(maker.remaining===0)opp.shift();
+  }
+  var resting=null;
+  if(order.remaining>0&&type==='limit'){
+    resting=order;
+    (order.side==='buy'?book.bids:book.asks).push(order);
+    sortBook(book);
+  }
+  return{order:order,trades:trades,resting:resting,
+    filledQty:qty-order.remaining,remaining:order.remaining};
+}
+function cancelOrder(book,id){
+  var lists=[book.bids,book.asks];
+  for(var i=0;i<2;i++)for(var j=0;j<lists[i].length;j++)
+    if(lists[i][j].id===id)return lists[i].splice(j,1)[0];
+  return null;
+}
+function depth(book,levels){
+  levels=levels||10;
+  function agg(list){
+    var map={},order=[];
+    list.forEach(function(o){
+      var k=o.price.toFixed(2);
+      if(!map[k]){map[k]={price:o.price,qty:0,orders:0};order.push(map[k]);}
+      map[k].qty+=o.remaining;map[k].orders++;
+    });
+    return order.slice(0,levels);
+  }
+  return{bids:agg(book.bids),asks:agg(book.asks)};
+}
+function estimateMarketCost(book,side,qty){
+  var list=side==='buy'?book.asks:book.bids,cost=0,left=qty;
+  for(var i=0;i<list.length&&left>0;i++){
+    var take=Math.min(left,list[i].remaining);
+    cost+=take*list[i].price;left-=take;
+  }
+  return{cost:cost,fillable:qty-left,unfilled:left,
+    avgPrice:qty-left>0?cost/(qty-left):null};
+}
+
+/* ---------- simulation with bots + accounts ---------- */
+var STRATEGIES=[
+ {key:'maker',name:'🏦 做市商',desc:'雙邊掛單'},
+ {key:'momentum',name:'🚀 動量',desc:'追漲殺跌'},
+ {key:'noise',name:'🎲 雜訊',desc:'隨機交易'},
+ {key:'value',name:'🧭 價值',desc:'偏離基本價值時逆勢'}
+];
+var NEWS=[
+ {t:'公司宣布新產品大賣，市場調升評價',m:1.08},
+ {t:'財報優於預期，法人買盤湧入',m:1.05},
+ {t:'供應鏈傳出延遲疑慮',m:0.95},
+ {t:'監管機關宣布調查，投資人趨於謹慎',m:0.92},
+ {t:'獲得大型訂單，營收展望上修',m:1.06},
+ {t:'競爭對手推出低價產品，毛利承壓',m:0.96},
+ {t:'分析師調升目標價',m:1.03},
+ {t:'大股東申報轉讓持股',m:0.97}
+];
+function createSim(opts){
+  opts=opts||{};
+  var rng=mulberry32(opts.seed==null?20261214:opts.seed);
+  var sim={book:createBook(),rng:rng,step:0,fundamental:opts.startPrice||100,
+    openPrice:opts.startPrice||100,priceHistory:[],candles:[],news:[],
+    accounts:{user:{cash:100000,shares:100}},
+    bots:[],candleEvery:12,_candle:null,volume:0};
+  STRATEGIES.forEach(function(s,i){
+    var id='bot-'+s.key;
+    sim.bots.push({id:id,strategy:s.key,name:s.name});
+    sim.accounts[id]={cash:200000,shares:500};
+  });
+  // seed the book around fundamental
+  for(var i=1;i<=8;i++){
+    submit(sim,'bot-maker','buy','limit',round2(sim.fundamental-i*0.2),40+i*5);
+    submit(sim,'bot-maker','sell','limit',round2(sim.fundamental+i*0.2),40+i*5);
+  }
+  recordPrice(sim,sim.fundamental);
+  return sim;
+}
+function round2(x){return Math.round(x*100)/100;}
+function restingExposure(sim,owner){
+  var buyCost=0,sellQty=0;
+  sim.book.bids.forEach(function(o){if(o.owner===owner)buyCost+=o.price*o.remaining;});
+  sim.book.asks.forEach(function(o){if(o.owner===owner)sellQty+=o.remaining;});
+  return{buyCost:buyCost,sellQty:sellQty};
+}
+function submit(sim,owner,side,type,price,qty){
+  qty=Math.floor(qty);
+  var acct=sim.accounts[owner];
+  if(!acct)return{ok:false,error:'未知帳戶'};
+  if(!(qty>0))return{ok:false,error:'股數需為正整數'};
+  var exp=restingExposure(sim,owner);
+  if(side==='buy'){
+    var need;
+    if(type==='market'){
+      var est=estimateMarketCost(sim.book,'buy',qty);
+      if(est.fillable===0)return{ok:false,error:'賣盤無委託，無法市價買進'};
+      qty=est.fillable;need=est.cost;
+    }else{
+      if(!(price>0))return{ok:false,error:'價格需為正數'};
+      need=price*qty;
+    }
+    if(need>acct.cash-exp.buyCost+1e-9)
+      return{ok:false,error:'現金不足（可用 '+(acct.cash-exp.buyCost).toFixed(0)+'）'};
+  }else{
+    if(qty>acct.shares-exp.sellQty)
+      return{ok:false,error:'持股不足（可用 '+(acct.shares-exp.sellQty)+' 股）'};
+    if(type==='limit'&&!(price>0))return{ok:false,error:'價格需為正數'};
+    if(type==='market'&&estimateMarketCost(sim.book,'sell',qty).fillable===0)
+      return{ok:false,error:'買盤無委託，無法市價賣出'};
+  }
+  var res=placeOrder(sim.book,{side:side,type:type,price:price,qty:qty,owner:owner});
+  res.trades.forEach(function(t){
+    var buyer=sim.accounts[t.buyer],seller=sim.accounts[t.seller];
+    if(buyer){buyer.cash-=t.price*t.qty;buyer.shares+=t.qty;}
+    if(seller){seller.cash+=t.price*t.qty;seller.shares-=t.qty;}
+    sim.volume+=t.qty;
+    recordPrice(sim,t.price);
+  });
+  return{ok:true,result:res,trades:res.trades};
+}
+function recordPrice(sim,price){
+  if(!(price>0)||!isFinite(price))return;
+  sim.priceHistory.push(price);
+  if(sim.priceHistory.length>600)sim.priceHistory.shift();
+  var idx=Math.floor(sim.step/sim.candleEvery);
+  if(!sim._candle||sim._candle.idx!==idx){
+    sim._candle={idx:idx,open:price,high:price,low:price,close:price,volume:0};
+    sim.candles.push(sim._candle);
+    if(sim.candles.length>60)sim.candles.shift();
+  }
+  var c=sim._candle;
+  c.high=Math.max(c.high,price);c.low=Math.min(c.low,price);c.close=price;
+}
+function cancelOwn(sim,owner,id){
+  var lists=[sim.book.bids,sim.book.asks];
+  for(var i=0;i<2;i++)for(var j=0;j<lists[i].length;j++)
+    if(lists[i][j].id===id&&lists[i][j].owner===owner)
+      return lists[i].splice(j,1)[0];
+  return null;
+}
+function botAct(sim,bot){
+  var rng=sim.rng,book=sim.book;
+  var mid=midPrice(book)||sim.fundamental;
+  var acct=sim.accounts[bot.id];
+  var exp=restingExposure(sim,bot.id);
+  var availCash=acct.cash-exp.buyCost,availShares=acct.shares-exp.sellQty;
+  function buyLimit(px,q){if(px>0&&q>0&&px*q<=availCash)submit(sim,bot.id,'buy','limit',round2(px),q);}
+  function sellLimit(px,q){q=Math.min(q,availShares);if(px>0&&q>0)submit(sim,bot.id,'sell','limit',round2(px),q);}
+  function buyMarket(q){if(q>0)submit(sim,bot.id,'buy','market',null,q);}
+  function sellMarket(q){q=Math.min(q,availShares);if(q>0)submit(sim,bot.id,'sell','market',null,q);}
+  if(bot.strategy==='maker'){
+    // refresh quotes: cancel own far orders sometimes, post both sides
+    if(rng()<0.5){
+      book.bids.concat(book.asks).filter(function(o){return o.owner===bot.id&&Math.abs(o.price-mid)>2;})
+        .forEach(function(o){cancelOwn(sim,bot.id,o.id);});
+    }
+    var spread=0.2+rng()*0.5;
+    buyLimit(mid-spread,10+Math.floor(rng()*40));
+    sellLimit(mid+spread,10+Math.floor(rng()*40));
+  }else if(bot.strategy==='momentum'){
+    var h=sim.priceHistory;
+    var ref=h.length>10?h[h.length-11]:mid;
+    var trend=mid-ref;
+    if(trend>0.15&&rng()<0.8)buyMarket(5+Math.floor(rng()*25));
+    else if(trend<-0.15&&rng()<0.8)sellMarket(5+Math.floor(rng()*25));
+    else if(rng()<0.3)(rng()<0.5?buyLimit:sellLimit)(mid+(rng()-0.5),10);
+  }else if(bot.strategy==='noise'){
+    var r=rng();
+    if(r<0.3)buyMarket(1+Math.floor(rng()*20));
+    else if(r<0.6)sellMarket(1+Math.floor(rng()*20));
+    else if(r<0.8)buyLimit(mid*(0.97+rng()*0.04),5+Math.floor(rng()*30));
+    else sellLimit(mid*(0.99+rng()*0.04),5+Math.floor(rng()*30));
+  }else if(bot.strategy==='value'){
+    var dev=(sim.fundamental-mid)/sim.fundamental;
+    if(dev>0.01)buyMarket(Math.min(60,Math.floor(dev*2000)+5));
+    else if(dev<-0.01)sellMarket(Math.min(60,Math.floor(-dev*2000)+5));
+    else if(rng()<0.4){
+      buyLimit(sim.fundamental*0.995,15);sellLimit(sim.fundamental*1.005,15);
+    }
+  }
+}
+function applyNews(sim,item){
+  item=item||NEWS[Math.floor(sim.rng()*NEWS.length)];
+  sim.fundamental=round2(Math.max(1,sim.fundamental*item.m));
+  var entry={step:sim.step,text:item.t,multiplier:item.m,fundamental:sim.fundamental};
+  sim.news.unshift(entry);
+  return entry;
+}
+function stepSim(sim,n){
+  n=n||1;
+  for(var i=0;i<n;i++){
+    sim.step++;
+    // fundamental random walk (small)
+    sim.fundamental=round2(Math.max(1,sim.fundamental*(1+(sim.rng()-0.5)*0.002)));
+    // random bot order each step, shuffled-ish
+    var bots=sim.bots.slice();
+    for(var j=bots.length-1;j>0;j--){var k=Math.floor(sim.rng()*(j+1));var t=bots[j];bots[j]=bots[k];bots[k]=t;}
+    bots.forEach(function(b){if(sim.rng()<0.85)botAct(sim,b);});
+    if(sim.rng()<0.012)applyNews(sim);
+    var lp=sim.book.lastPrice||midPrice(sim.book);
+    if(lp)recordPrice(sim,lp);
+  }
+  return sim;
+}
+
+/* ---------- UI ---------- */
+var sim=createSim({seed:20261214});
+var timer=null;
+function $(id){return document.getElementById(id);}
+function fmt(x,d){return x==null||!isFinite(x)?'—':Number(x).toFixed(d==null?2:d);}
+function ctxOf(id){var cv=$(id);try{return cv&&cv.getContext?cv.getContext('2d'):null;}catch(e){return null;}}
+function drawCandles(){
+  var cv=$('candleCanvas'),ctx=ctxOf('candleCanvas');if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var cs=sim.candles;if(!cs.length)return;
+  var hi=-1e9,lo=1e9;
+  cs.forEach(function(c){hi=Math.max(hi,c.high);lo=Math.min(lo,c.low);});
+  hi=Math.max(hi,sim.fundamental);lo=Math.min(lo,sim.fundamental);
+  var pad=(hi-lo)*0.1+0.5;hi+=pad;lo-=pad;
+  function Y(p){return H-24-(p-lo)/(hi-lo)*(H-44);}
+  ctx.strokeStyle='#2a3648';ctx.fillStyle='#93a1b5';ctx.font='13px sans-serif';
+  for(var g=0;g<=4;g++){var p=lo+(hi-lo)*g/4,y=Y(p);
+    ctx.beginPath();ctx.moveTo(44,y);ctx.lineTo(W-8,y);ctx.stroke();
+    ctx.fillText(p.toFixed(1),4,y+4);}
+  var bw=Math.max(3,(W-60)/Math.max(cs.length,20));
+  cs.forEach(function(c,i){
+    var x=48+i*bw,up=c.close>=c.open;
+    ctx.strokeStyle=up?'#26c281':'#e05252';ctx.fillStyle=ctx.strokeStyle;
+    ctx.beginPath();ctx.moveTo(x+bw/2,Y(c.high));ctx.lineTo(x+bw/2,Y(c.low));ctx.stroke();
+    var y1=Y(Math.max(c.open,c.close)),y2=Y(Math.min(c.open,c.close));
+    ctx.fillRect(x+1,y1,Math.max(2,bw-2),Math.max(2,y2-y1));
+  });
+  // fundamental line
+  ctx.strokeStyle='#f5c542';ctx.setLineDash([6,4]);
+  ctx.beginPath();ctx.moveTo(44,Y(sim.fundamental));ctx.lineTo(W-8,Y(sim.fundamental));ctx.stroke();
+  ctx.setLineDash([]);ctx.fillStyle='#f5c542';
+  ctx.fillText('基本價值 '+fmt(sim.fundamental),W-140,Y(sim.fundamental)-6);
+}
+function drawDepth(){
+  var cv=$('depthCanvas'),ctx=ctxOf('depthCanvas');if(!ctx)return;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var d=depth(sim.book,25);
+  function cum(list){var s=0;return list.map(function(l){s+=l.qty;return{price:l.price,cum:s};});}
+  var bids=cum(d.bids).reverse(),asks=cum(d.asks);
+  var all=bids.concat(asks);if(!all.length)return;
+  var lo=Math.min.apply(null,all.map(function(x){return x.price;}));
+  var hi=Math.max.apply(null,all.map(function(x){return x.price;}));
+  var maxC=Math.max.apply(null,all.map(function(x){return x.cum;}));
+  if(hi===lo){hi+=1;lo-=1;}
+  function X(p){return 40+(p-lo)/(hi-lo)*(W-56);}
+  function Y(c){return H-28-c/maxC*(H-48);}
+  function plot(pts,color){
+    if(!pts.length)return;
+    ctx.strokeStyle=color;ctx.fillStyle=color+'44';ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(X(pts[0].price),H-28);
+    pts.forEach(function(p){ctx.lineTo(X(p.price),Y(p.cum));});
+    ctx.lineTo(X(pts[pts.length-1].price),H-28);ctx.closePath();ctx.fill();ctx.stroke();ctx.lineWidth=1;
+  }
+  plot(bids,'#26c281');plot(asks,'#e05252');
+  ctx.fillStyle='#93a1b5';ctx.font='13px sans-serif';
+  ctx.fillText(lo.toFixed(1),36,H-8);ctx.fillText(hi.toFixed(1),W-60,H-8);
+  ctx.fillStyle='#26c281';ctx.fillText('買盤累計',48,20);
+  ctx.fillStyle='#e05252';ctx.fillText('賣盤累計',W-120,20);
+}
+function render(){
+  var book=sim.book,lp=book.lastPrice,mid=midPrice(book);
+  $('lastPrice').textContent=lp==null?'—':fmt(lp);
+  var chg=lp==null?0:(lp-sim.openPrice)/sim.openPrice*100;
+  $('priceChg').innerHTML='<span class="'+(chg>=0?'up':'dn')+'">'+(chg>=0?'▲':'▼')+' '+fmt(Math.abs(chg))+'%</span>（開盤 '+fmt(sim.openPrice)+'）';
+  var bb=bestBid(book),ba=bestAsk(book);
+  $('kpi').innerHTML=
+    '<div><span class="mut">最佳買價</span><b class="up">'+fmt(bb)+'</b></div>'+
+    '<div><span class="mut">最佳賣價</span><b class="dn">'+fmt(ba)+'</b></div>'+
+    '<div><span class="mut">價差 Spread</span><b>'+(bb!=null&&ba!=null?fmt(ba-bb):'—')+'</b></div>'+
+    '<div><span class="mut">中間價</span><b>'+fmt(mid)+'</b></div>'+
+    '<div><span class="mut">基本價值（模型）</span><b>'+fmt(sim.fundamental)+'</b></div>'+
+    '<div><span class="mut">總成交量 / 步數</span><b>'+sim.volume.toLocaleString()+' 股 / '+sim.step+'</b></div>';
+  // book
+  var d=depth(book,10);
+  var maxQ=Math.max.apply(null,d.bids.concat(d.asks).map(function(l){return l.qty;}).concat([1]));
+  function rows(list,cls){
+    return list.map(function(l){
+      return '<tr><td class="'+cls+'">'+fmt(l.price)+'</td><td>'+l.qty+'</td><td>'+l.orders+
+      '</td><td><div class="depthbar"><i style="width:'+(l.qty/maxQ*100)+'%;background:'+
+      (cls==='dn'?'#e05252':'#26c281')+'"></i></div></td></tr>';}).join('');
+  }
+  $('bookBox').innerHTML='<table><tr><th>賣價 Ask</th><th>量</th><th>筆數</th><th></th></tr>'+
+    rows(d.asks.slice().reverse(),'dn')+
+    '<tr><td colspan="4" class="mut">— 價差 '+(bb!=null&&ba!=null?fmt(ba-bb):'—')+' —</td></tr>'+
+    rows(d.bids,'up')+'</table>';
+  // tape
+  var tape=book.trades.slice(-30).reverse();
+  $('tapeBox').innerHTML='<table><tr><th>價格</th><th>股數</th><th>主動方</th><th>買方</th><th>賣方</th></tr>'+
+    tape.map(function(t){
+      return '<tr><td class="'+(t.takerSide==='buy'?'up':'dn')+'">'+fmt(t.price)+'</td><td>'+t.qty+
+      '</td><td>'+(t.takerSide==='buy'?'買':'賣')+'</td><td>'+t.buyer+'</td><td>'+t.seller+'</td></tr>';
+    }).join('')+'</table>';
+  // portfolio
+  var u=sim.accounts.user,px=lp||mid||sim.fundamental;
+  $('portfolio').innerHTML='<div class="kpi"><div><span class="mut">現金</span><b>'+fmt(u.cash,0)+'</b></div>'+
+    '<div><span class="mut">持股</span><b>'+u.shares+' 股</b></div>'+
+    '<div><span class="mut">總資產（市值）</span><b>'+fmt(u.cash+u.shares*px,0)+'</b></div></div>';
+  if(!$('ordPrice').value&&mid)$('ordPrice').value=fmt(mid);
+  // my orders
+  var mine=book.bids.concat(book.asks).filter(function(o){return o.owner==='user';});
+  $('myOrders').innerHTML=mine.length?'<table><tr><th>方向</th><th>價格</th><th>未成交</th><th></th></tr>'+
+    mine.map(function(o){
+      return '<tr><td class="'+(o.side==='buy'?'up':'dn')+'">'+(o.side==='buy'?'買':'賣')+
+      '</td><td>'+fmt(o.price)+'</td><td>'+o.remaining+' / '+o.qty+
+      '</td><td><button class="ghost" data-cancel="'+o.id+'">取消</button></td></tr>';}).join('')+'</table>'
+    :'<p class="mut">無未成交委託。</p>';
+  Array.prototype.forEach.call(document.querySelectorAll('[data-cancel]'),function(b){
+    b.addEventListener('click',function(){cancelOwn(sim,'user',+b.dataset.cancel);render();});
+  });
+  // bots
+  $('botsBox').innerHTML='<table><tr><th>交易員</th><th>現金</th><th>持股</th><th>總資產</th></tr>'+
+    sim.bots.map(function(b){var a=sim.accounts[b.id];
+      return '<tr><td>'+b.name+'</td><td>'+fmt(a.cash,0)+'</td><td>'+a.shares+'</td><td>'+fmt(a.cash+a.shares*px,0)+'</td></tr>';}).join('')+'</table>';
+  // news
+  $('newsBox').innerHTML=sim.news.slice(0,3).map(function(n){
+    return '<div class="news">📰 '+n.text+'（基本價值 → '+fmt(n.fundamental)+'）</div>';}).join('');
+  drawCandles();drawDepth();
+}
+function userOrder(side){
+  var type=$('ordType').value,price=parseFloat($('ordPrice').value),qty=parseInt($('ordQty').value,10);
+  var r=submit(sim,'user',side,type,price,qty);
+  $('ordMsg').textContent=r.ok
+    ?(r.trades.length?'✅ 成交 '+r.trades.reduce(function(s,t){return s+t.qty;},0)+' 股 @ '+
+       fmt(r.trades.reduce(function(s,t){return s+t.price*t.qty;},0)/r.trades.reduce(function(s,t){return s+t.qty;},0))
+       +(r.result.remaining?'，剩餘 '+r.result.remaining+' 股掛單中':'')
+      :'📋 已掛單，等待撮合（限價未觸及對手價）')
+    :'⚠️ '+r.error;
+  render();
+  return r;
+}
+function setRunning(on){
+  if(on&&!timer){
+    timer=setInterval(function(){stepSim(sim,1);render();},+$('speedSel').value);
+    $('toggleBtn').textContent='⏸ 暫停';
+  }else if(!on&&timer){
+    clearInterval(timer);timer=null;$('toggleBtn').textContent='▶ 開始自動交易';
+  }
+}
+function init(){
+  stepSim(sim,30); // warm up so charts/tape have data
+  $('toggleBtn').addEventListener('click',function(){setRunning(!timer);});
+  $('stepBtn').addEventListener('click',function(){stepSim(sim,10);render();});
+  $('speedSel').addEventListener('change',function(){if(timer){setRunning(false);setRunning(true);}});
+  $('newsBtn').addEventListener('click',function(){applyNews(sim);stepSim(sim,5);render();});
+  $('resetBtn').addEventListener('click',function(){
+    setRunning(false);sim=createSim({seed:(Date.now()%2147483647)});stepSim(sim,30);
+    $('ordPrice').value='';$('ordMsg').textContent='市場已重置。';render();});
+  $('buyBtn').addEventListener('click',function(){userOrder('buy');});
+  $('sellBtn').addEventListener('click',function(){userOrder('sell');});
+  render();
+}
+window.__app={
+  createBook:createBook,placeOrder:placeOrder,cancelOrder:cancelOrder,depth:depth,
+  bestBid:bestBid,bestAsk:bestAsk,midPrice:midPrice,estimateMarketCost:estimateMarketCost,
+  createSim:createSim,stepSim:stepSim,submit:submit,applyNews:applyNews,botAct:botAct,
+  cancelOwn:cancelOwn,restingExposure:restingExposure,mulberry32:mulberry32,
+  STRATEGIES:STRATEGIES,NEWS:NEWS,
+  get sim(){return sim;},render:render,userOrder:userOrder
+};
+init();
+</script>
+</body>
+</html>
